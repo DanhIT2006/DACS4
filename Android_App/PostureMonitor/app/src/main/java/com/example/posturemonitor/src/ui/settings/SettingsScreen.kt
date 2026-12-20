@@ -1,86 +1,88 @@
-package com.example.posturemonitor
+package com.example.posturemonitor.src.ui.settings
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.posturemonitor.src.viewmodel.MainViewModel
+import kotlin.math.roundToInt
 
 @Composable
-fun SettingsScreen(
-    state: UiState,
-    onSave: (url: String, userId: String) -> Unit,
-    onTest: (url: String, onResult: (String) -> Unit) -> Unit,
-) {
-    var url by remember(state.serverUrl) { mutableStateOf(state.serverUrl) }
-    var userId by remember(state.userId) { mutableStateOf(state.userId) }
-    var message by remember { mutableStateOf("") }
+fun SettingsScreen(viewModel: MainViewModel) {
+    val state by viewModel.uiState.collectAsState()
+    val cfg = state.config
+
+    var minDist by remember(cfg.minDistanceCm) { mutableFloatStateOf(cfg.minDistanceCm.toFloat()) }
+    var delaySec by remember(cfg.alertDelaySec) { mutableFloatStateOf(cfg.alertDelaySec.toFloat()) }
+    var sedentaryMin by remember(cfg.sedentaryLimitMin) { mutableFloatStateOf(cfg.sedentaryLimitMin.toFloat()) }
+    var isMuted by remember(cfg.isMuted) { mutableStateOf(cfg.isMuted) }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Text("Cài đặt", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text("Cài đặt hệ thống AIoT", fontSize = 22.sp, fontWeight = FontWeight.Bold)
 
-        OutlinedTextField(
-            value = url,
-            onValueChange = { url = it },
-            label = { Text("Địa chỉ server") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Text(
-            "• Máy ảo Android: http://10.0.2.2:3000\n" +
-                "• Điện thoại thật: http://<IP-máy-tính>:3000 (cùng WiFi với máy tính)",
-            style = MaterialTheme.typography.bodySmall,
-        )
-
-        OutlinedTextField(
-            value = userId,
-            onValueChange = { userId = it },
-            label = { Text("Mã người dùng (userId)") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = {
-                onSave(url, userId)
-                message = "Đã lưu cài đặt"
-            }) { Text("Lưu") }
-            OutlinedButton(onClick = {
-                message = "Đang kiểm tra..."
-                onTest(url) { result -> message = result }
-            }) { Text("Kiểm tra kết nối") }
+        // 1. Ngưỡng cảm biến siêu âm
+        Column {
+            Text("Khoảng cách tối thiểu (HC-SR04): ${minDist.roundToInt()} cm", fontWeight = FontWeight.Medium)
+            Slider(value = minDist, onValueChange = { minDist = it }, valueRange = 30f..70f)
         }
 
-        if (message.isNotEmpty()) Text(message)
+        // 2. Độ trễ chống báo giả
+        Column {
+            Text("Báo lỗi sau khi ngồi sai liên tục: ${delaySec.roundToInt()} giây", fontWeight = FontWeight.Medium)
+            Slider(value = delaySec, onValueChange = { delaySec = it }, valueRange = 3f..15f)
+        }
 
-        Text(
-            "Trạng thái realtime: ${if (state.connected) "đã kết nối" else "chưa kết nối"}",
-            style = MaterialTheme.typography.bodySmall,
-        )
+        // 3. Nhắc đứng dậy nghỉ giải lao
+        Column {
+            Text("Nhắc nghỉ giải lao sau: ${sedentaryMin.roundToInt()} phút", fontWeight = FontWeight.Medium)
+            Slider(value = sedentaryMin, onValueChange = { sedentaryMin = it }, valueRange = 15f..90f)
+        }
+
+        // 4. Chế độ tập trung (Tắt loa DFPlayer / PC)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Chế độ tập trung (Tắt âm thanh)", fontWeight = FontWeight.Medium)
+                Text("Chỉ ghi log lên App, không phát loa nhắc", fontSize = 12.sp)
+            }
+            Switch(checked = isMuted, onCheckedChange = { isMuted = it })
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Button(
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                viewModel.updateConfig(
+                    minDist = minDist.roundToInt(),
+                    delaySec = delaySec.roundToInt(),
+                    sedentaryMin = sedentaryMin.roundToInt(),
+                    isMuted = isMuted
+                )
+            }
+        ) {
+            Text("Lưu cấu hình")
+        }
+
+        OutlinedButton(
+            modifier = Modifier.fillMaxWidth(),
+            onClick = { viewModel.triggerCalibrate() }
+        ) {
+            Text("Hiệu chuẩn lại tư thế chuẩn từ xa")
+        }
+
+        state.statusMessage?.let { msg ->
+            Text(msg, color = MaterialTheme.colorScheme.primary, fontSize = 13.sp)
+        }
     }
 }

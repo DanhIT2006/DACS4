@@ -1,1 +1,5 @@
-{"neck_deg": 5.002164586204897, "shoulder_deg": 4.594302728251407}
+{
+  "shoulder_tilt_deg": -5.11,
+  "neck_ratio": 0.741,
+  "shoulder_y": 0.915
+}

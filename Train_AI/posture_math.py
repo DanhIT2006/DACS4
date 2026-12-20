@@ -1,93 +1,102 @@
-"""Tính toán góc tư thế từ landmark. Chỉ dùng thư viện chuẩn để dễ kiểm thử."""
+import json
 import math
-from statistics import median
+import os
 
-LEFT_EAR, RIGHT_EAR = 7, 8
-LEFT_SHOULDER, RIGHT_SHOULDER = 11, 12
+CALIB_FILE = "calibration.json"
 
-
-def wrap_line(angle):
-    """Đưa góc của một đường thẳng về khoảng [-90, 90)."""
-    return (angle + 90.0) % 180.0 - 90.0
-
-
-def _vis(lm):
-    v = getattr(lm, "visibility", None)
-    return 1.0 if v is None else v
+NOSE = 0
+LEFT_EAR = 7
+RIGHT_EAR = 8
+LEFT_SHOULDER = 11
+RIGHT_SHOULDER = 12
 
 
-def extract_points(landmarks, width, height, min_visibility=0.5):
-    """Lấy toạ độ pixel của vai trái/phải và tai (trung bình các tai nhìn thấy).
-    Trả về None nếu không đủ độ tin cậy."""
-    if (_vis(landmarks[LEFT_SHOULDER]) < min_visibility
-            or _vis(landmarks[RIGHT_SHOULDER]) < min_visibility):
+def extract_features(landmarks):
+    """
+    Trích xuất 3 đặc trưng tư thế từ 33 điểm MediaPipe Pose:
+    - shoulder_tilt_deg: Độ nghiêng vai (độ) -> phát hiện Lệch vai
+    - neck_ratio: Tỷ lệ khoảng cách dọc từ tai tới vai / độ rộng vai -> phát hiện Cúi cổ
+    - shoulder_y: Cao độ trung bình của vai (0..1, càng lớn càng thấp) -> phát hiện Gù lưng
+    """
+    l_sh = landmarks[LEFT_SHOULDER]
+    r_sh = landmarks[RIGHT_SHOULDER]
+    l_ear = landmarks[LEFT_EAR]
+    r_ear = landmarks[RIGHT_EAR]
+
+    # Độ rộng vai 
+    sh_width = math.hypot(l_sh.x - r_sh.x, l_sh.y - r_sh.y)
+    if sh_width < 1e-4:
         return None
 
-    def pt(i):
-        return (landmarks[i].x * width, landmarks[i].y * height)
+    # 1. Góc nghiêng vai (độ)
+    dx = abs(l_sh.x - r_sh.x)
+    dy = l_sh.y - r_sh.y
+    shoulder_tilt_deg = math.degrees(math.atan2(dy, dx))
 
-    ears = [pt(i) for i in (LEFT_EAR, RIGHT_EAR) if _vis(landmarks[i]) >= min_visibility]
-    if not ears:
+    # 2. Tỷ lệ chiều cao cổ (trung điểm vai - trung điểm tai) / độ rộng vai
+    mid_sh_y = (l_sh.y + r_sh.y) / 2.0
+    mid_ear_y = (l_ear.y + r_ear.y) / 2.0
+    neck_ratio = (mid_sh_y - mid_ear_y) / sh_width
+
+    return {
+        "shoulder_tilt_deg": round(shoulder_tilt_deg, 2),
+        "neck_ratio": round(neck_ratio, 3),
+        "shoulder_y": round(mid_sh_y, 3),
+    }
+
+
+def save_calibration(features, path=CALIB_FILE):
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(features, f, indent=2)
+
+
+REQUIRED_KEYS = {"shoulder_tilt_deg", "neck_ratio", "shoulder_y"}
+
+def load_calibration(path=CALIB_FILE):
+    if not os.path.exists(path):
         return None
-    ear = (sum(p[0] for p in ears) / len(ears), sum(p[1] for p in ears) / len(ears))
-    return {"l_sh": pt(LEFT_SHOULDER), "r_sh": pt(RIGHT_SHOULDER), "ear": ear}
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not REQUIRED_KEYS.issubset(data.keys()):
+            print("[WARN] calibration.json sai định dạng cũ, cần hiệu chuẩn lại.")
+            return None
+        return data
+    except Exception:
+        return None
 
 
-def compute_raw_angles(points):
-    """Trả về (neck_deg, shoulder_deg), có dấu, chưa trừ tư thế chuẩn.
-    - neck_deg: góc của đoạn vai -> tai so với phương thẳng đứng (0 = thẳng).
-    - shoulder_deg: góc nghiêng của đường nối hai vai so với phương ngang (0 = ngang)."""
-    l_sh, r_sh, ear = points["l_sh"], points["r_sh"], points["ear"]
-    mid_sh = ((l_sh[0] + r_sh[0]) / 2.0, (l_sh[1] + r_sh[1]) / 2.0)
-    dx = ear[0] - mid_sh[0]
-    dy = ear[1] - mid_sh[1]          # trục y của ảnh hướng xuống
-    neck = math.degrees(math.atan2(dx, -dy))
-    shoulder = wrap_line(math.degrees(math.atan2(l_sh[1] - r_sh[1], l_sh[0] - r_sh[0])))
-    return neck, shoulder
+def classify_posture(features, baseline, distance_cm=None, min_distance_cm=45):
+    """
+    Sensor Fusion: Kết hợp HC-SR04 (khoảng cách) + MediaPipe (góc tư thế).
+    Trả về tuple: (posture_type, source, severity)
+    """
+    # Ưu tiên 1: Cảm biến siêu âm phát hiện ngồi quá gần màn hình
+    if distance_cm is not None and distance_cm < min_distance_cm:
+        severity = 3 if distance_cm < (min_distance_cm - 10) else 2
+        return "TOO_CLOSE", "ULTRASONIC", severity
 
+    if features is None or baseline is None:
+        return "GOOD", "CAMERA", 0
 
-def posture_angle(raw, baseline=(0.0, 0.0), view="front"):
-    """Độ lệch (>= 0) so với tư thế chuẩn.
-    view='side'  : chỉ xét góc cổ.
-    view='front' : lấy giá trị lớn hơn giữa góc cổ (nghiêng đầu) và độ nghiêng vai."""
-    neck_dev = abs(raw[0] - baseline[0])
-    if view == "side":
-        return neck_dev
-    shoulder_dev = abs(wrap_line(raw[1] - baseline[1]))
-    return max(neck_dev, shoulder_dev)
+    # Ngưỡng lệch so với tư thế chuẩn đã hiệu chuẩn
+    neck_drop = baseline["neck_ratio"] - features["neck_ratio"]
+    sh_drop = features["shoulder_y"] - baseline["shoulder_y"]
+    tilt_diff = abs(features["shoulder_tilt_deg"] - baseline["shoulder_tilt_deg"])
 
+    # Ưu tiên 2: Cúi cổ / đưa mặt về trước (khoảng cách tai-vai bị rút ngắn)
+    if neck_drop > 0.12:
+        severity = 3 if neck_drop > 0.22 else 2
+        return "FORWARD_HEAD", "FUSION", severity
 
-class Calibrator:
-    """Thu thập mẫu trong N giây khi người dùng ngồi đúng tư thế, lấy trung vị làm chuẩn."""
+    # Ưu tiên 3: Gù lưng / sụp vai xuống thấp hơn mốc chuẩn
+    if sh_drop > 0.06:
+        severity = 2 if sh_drop > 0.10 else 1
+        return "SLOUCHING", "CAMERA", severity
 
-    def __init__(self, duration=5.0, min_samples=10):
-        self.duration = duration
-        self.min_samples = min_samples
-        self.active = False
-        self.t0 = 0.0
-        self.samples = []
+    # Ưu tiên 4: Nghiêng người / lệch vai trái-phải quá 8 độ
+    if tilt_diff > 8.0:
+        severity = 2 if tilt_diff > 14.0 else 1
+        return "UNEVEN_SHOULDERS", "CAMERA", severity
 
-    def start(self, now):
-        self.active = True
-        self.t0 = now
-        self.samples = []
-
-    def progress(self, now):
-        if not self.active:
-            return 0.0
-        return min((now - self.t0) / self.duration, 1.0)
-
-    def update(self, now, raw):
-        """Trả về (status, baseline): status là 'idle' | 'running' | 'done' | 'failed'."""
-        if not self.active:
-            return "idle", None
-        if raw is not None:
-            self.samples.append(raw)
-        if now - self.t0 < self.duration:
-            return "running", None
-        self.active = False
-        if len(self.samples) < self.min_samples:
-            return "failed", None
-        neck = median(s[0] for s in self.samples)
-        shoulder = median(s[1] for s in self.samples)
-        return "done", (neck, shoulder)
+    return "GOOD", "FUSION", 0

@@ -5,8 +5,11 @@ const cors = require('cors');
 const mongoose = require('mongoose');
 const { Server } = require('socket.io');
 
-const PORT = process.env.PORT || 3000;
+const controlRoutes = require('./src/routes/control');
+const eventsRoutes = require('./src/routes/events');
+
 const MONGO_URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/posture_db';
+const PORT = process.env.PORT || 3000;
 
 const app = express();
 app.use(cors());
@@ -16,6 +19,7 @@ const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: '*' } });
 app.set('io', io);
 
+// Health check
 app.get('/api/health', (req, res) => {
   res.json({
     ok: true,
@@ -24,8 +28,11 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-app.use('/api', require('./src/routes/events'));
+// Gắn các route TRƯỚC middleware 404
+app.use('/api/control', controlRoutes);
+app.use('/api', eventsRoutes);
 
+// 404 & Error handler
 app.use((req, res) => res.status(404).json({ error: 'Không tìm thấy đường dẫn' }));
 
 app.use((err, req, res, next) => {
@@ -42,7 +49,7 @@ async function start() {
   await mongoose.connect(MONGO_URI);
   console.log('[db] đã kết nối MongoDB');
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`[server] chạy tại http://localhost:${PORT}`);
+    console.log(`[server] chạy tại http://0.0.0.0:${PORT}`);
   });
 }
 

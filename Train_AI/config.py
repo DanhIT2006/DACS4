@@ -1,5 +1,4 @@
 
-# Server Node.js
 SERVER_URL = "http://localhost:3000/api/events"
 USER_ID = "danh01"
 

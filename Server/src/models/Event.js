@@ -1,22 +1,42 @@
 const mongoose = require('mongoose');
 
-const eventSchema = new mongoose.Schema(
-  {
-    userId: { type: String, required: true, trim: true },
-    timestamp: { type: Date, default: Date.now },
-    distanceCm: { type: Number, default: null },
-    angleDeg: { type: Number, default: null },
-    violationType: {
-      type: String,
-      enum: ['distance', 'angle', 'both'],
-      required: true,
-    },
-    durationSec: { type: Number, required: true, min: 0 },
-    alerted: { type: Boolean, default: false },
+const EventSchema = new mongoose.Schema({
+  postureType: {
+    type: String,
+    enum: [
+      'GOOD',
+      'TOO_CLOSE',        // Từ cảm biến siêu âm HC-SR04
+      'FORWARD_HEAD',     // Cúi cổ (MediaPipe)
+      'SLOUCHING',        // Gù lưng (MediaPipe)
+      'UNEVEN_SHOULDERS', // Lệch vai (MediaPipe)
+      'SEDENTARY'         // Ngồi liên tục quá lâu
+    ],
+    required: true
   },
-  { versionKey: false }
-);
+  source: {
+    type: String,
+    enum: ['CAMERA', 'ULTRASONIC', 'FUSION'],
+    default: 'FUSION'
+  },
+  distanceCm: {
+    type: Number,
+    default: null // Lưu giá trị đo từ HC-SR04 (cm)
+  },
+  durationSec: {
+    type: Number,
+    default: 0 // Thời gian duy trì trạng thái (giây)
+  },
+  severity: {
+    type: Number,
+    min: 0,
+    max: 3, // 0: Tốt, 1: Nhẹ, 2: Trung bình, 3: Nặng
+    default: 1
+  },
+  timestamp: {
+    type: Date,
+    default: Date.now,
+    index: true
+  }
+});
 
-eventSchema.index({ userId: 1, timestamp: -1 });
-
-module.exports = mongoose.model('Event', eventSchema);
+module.exports = mongoose.model('Event', EventSchema);
